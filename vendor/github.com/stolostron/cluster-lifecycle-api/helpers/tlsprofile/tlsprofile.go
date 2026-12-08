@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"strings"
 
 	configv1 "github.com/openshift/api/config/v1"
 	configclient "github.com/openshift/client-go/config/clientset/versioned"
@@ -64,14 +65,24 @@ func GetTLSSecurityProfile(kubeConfig *rest.Config) (*configv1.TLSSecurityProfil
 }
 
 // ConvertTLSProfileToConfig converts an OpenShift TLSSecurityProfile to a Go tls.Config.
-// If profile is nil, returns a secure default configuration with TLS 1.2.
+// A nil profile means the Intermediate profile: an unset tlsSecurityProfile on the
+// APIServer CR defaults to Intermediate on OpenShift, and every guard path that
+// means "no profile is available" (not running on OpenShift, CR read failure)
+// returns before reaching this function — so nil is unambiguous here. Callers
+// that need a conservative fallback for a missing profile should handle that
+// case before calling, as GetTLSConfig does for non-OpenShift clusters.
+// The profile's groups (key exchange groups) are applied as CurvePreferences;
+// when no groups are configured, CurvePreferences is left nil so Go's defaults apply.
 func ConvertTLSProfileToConfig(profile *configv1.TLSSecurityProfile) *tls.Config {
 	if profile == nil {
-		return &tls.Config{MinVersion: tls.VersionTLS12}
+		profile = &configv1.TLSSecurityProfile{
+			Type: configv1.TLSProfileIntermediateType,
+		}
 	}
 
 	var minVersion uint16
 	var cipherSuites []uint16
+	var groups []configv1.TLSGroup
 
 	switch profile.Type {
 	case configv1.TLSProfileOldType:
@@ -79,18 +90,22 @@ func ConvertTLSProfileToConfig(profile *configv1.TLSSecurityProfile) *tls.Config
 		// This respects the cluster-wide TLS profile set in the APIServer CR
 		minVersion = tls.VersionTLS10
 		cipherSuites = getCipherSuites(configv1.TLSProfiles[configv1.TLSProfileOldType].Ciphers)
+		groups = configv1.TLSProfiles[configv1.TLSProfileOldType].Groups
 	case configv1.TLSProfileIntermediateType:
 		minVersion = tls.VersionTLS12
 		cipherSuites = getCipherSuites(configv1.TLSProfiles[configv1.TLSProfileIntermediateType].Ciphers)
+		groups = configv1.TLSProfiles[configv1.TLSProfileIntermediateType].Groups
 	case configv1.TLSProfileModernType:
 		minVersion = tls.VersionTLS13
 		// TLS 1.3 doesn't use configurable cipher suites
 		cipherSuites = nil
+		groups = configv1.TLSProfiles[configv1.TLSProfileModernType].Groups
 	case configv1.TLSProfileCustomType:
 		if profile.Custom != nil {
 			// #nosec G402 -- MinTLSVersion is set based on OpenShift cluster admin configuration
 			minVersion = getTLSVersion(string(profile.Custom.MinTLSVersion))
 			cipherSuites = getCipherSuites(profile.Custom.Ciphers)
+			groups = profile.Custom.Groups
 		} else {
 			klog.Warning("Custom TLS profile specified but no custom configuration found, using TLS 1.2")
 			minVersion = tls.VersionTLS12
@@ -99,6 +114,8 @@ func ConvertTLSProfileToConfig(profile *configv1.TLSSecurityProfile) *tls.Config
 		klog.Warningf("Unknown TLS profile type: %s, using TLS 1.2", profile.Type)
 		minVersion = tls.VersionTLS12
 	}
+
+	curvePreferences := getCurvePreferences(groups)
 
 	// #nosec G402 -- MinVersion is set based on OpenShift cluster TLS profile configuration
 	config := &tls.Config{
@@ -109,8 +126,12 @@ func ConvertTLSProfileToConfig(profile *configv1.TLSSecurityProfile) *tls.Config
 		config.CipherSuites = cipherSuites
 	}
 
-	klog.Infof("Applied TLS profile: type=%s, minVersion=%s, cipherCount=%d",
-		profile.Type, getTLSVersionName(minVersion), len(cipherSuites))
+	if len(curvePreferences) > 0 {
+		config.CurvePreferences = curvePreferences
+	}
+
+	klog.Infof("Applied TLS profile: type=%s, minVersion=%s, cipherCount=%d, groupCount=%d",
+		profile.Type, getTLSVersionName(minVersion), len(cipherSuites), len(curvePreferences))
 
 	return config
 }
@@ -163,6 +184,52 @@ func getCipherSuites(cipherNames []string) []uint16 {
 	}
 
 	return ciphers
+}
+
+// getCurvePreferences converts OpenShift TLS group names to Go curve IDs for use
+// as tls.Config.CurvePreferences. Both IANA registered names (e.g. "secp256r1",
+// "X25519MLKEM768") and the names produced by Go's tls.CurveID.String (e.g.
+// "CurveP256") are accepted, case-insensitively; the short "P256"-style names are
+// kept as additional aliases. Unrecognized names are skipped with a warning, since
+// the profile may list groups meant for other (non-Go) components. When none of
+// the configured groups is recognized, an error is logged: CurvePreferences is
+// left nil, so Go's default group preferences apply and may be broader than the
+// configured restriction.
+func getCurvePreferences(groups []configv1.TLSGroup) []tls.CurveID {
+	var curves []tls.CurveID
+
+	for _, group := range groups {
+		if curve, ok := curveIDByGroupName[strings.ToLower(string(group))]; ok {
+			curves = append(curves, curve)
+		} else {
+			klog.Warningf("Unknown TLS group: %s", group)
+		}
+	}
+
+	if len(groups) > 0 && len(curves) == 0 {
+		klog.Errorf("None of the TLS groups in the profile are recognized (%v); "+
+			"CurvePreferences is left unset, so Go's default group preferences apply "+
+			"and may be broader than the configured restriction", groups)
+	}
+
+	return curves
+}
+
+// curveIDByGroupName maps lowercase TLS group names to Go curve IDs.
+var curveIDByGroupName = map[string]tls.CurveID{
+	"x25519":             tls.X25519,
+	"p256":               tls.CurveP256,
+	"curvep256":          tls.CurveP256,
+	"secp256r1":          tls.CurveP256,
+	"p384":               tls.CurveP384,
+	"curvep384":          tls.CurveP384,
+	"secp384r1":          tls.CurveP384,
+	"p521":               tls.CurveP521,
+	"curvep521":          tls.CurveP521,
+	"secp521r1":          tls.CurveP521,
+	"x25519mlkem768":     tls.X25519MLKEM768,
+	"secp256r1mlkem768":  tls.SecP256r1MLKEM768,
+	"secp384r1mlkem1024": tls.SecP384r1MLKEM1024,
 }
 
 // getCipherSuiteMap returns a mapping of OpenShift cipher names to Go constants.

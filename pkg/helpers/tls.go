@@ -37,5 +37,7 @@ func GetTLSConfigForServer(runtimeClient client.Reader) *tls.Config {
 		}
 	}
 
+	// A nil profile (an unset tlsSecurityProfile, which means Intermediate on
+	// OpenShift) is defaulted by the helper's converter.
 	return tlsprofile.ConvertTLSProfileToConfig(apiServer.Spec.TLSSecurityProfile)
 }
