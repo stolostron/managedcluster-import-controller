@@ -1147,6 +1147,112 @@ func TestKlusterletConfigGenerate(t *testing.T) {
 			},
 		},
 		{
+			name: "with resourceRequirements Type Default from KlusterletConfig",
+			clientObjs: []runtimeclient.Object{
+				&corev1.Namespace{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "test",
+					},
+				},
+			},
+			defaultImagePullSecret: "test-image-pull-secret",
+			runtimeObjs: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "test-image-pull-secret",
+					},
+					Data: map[string][]byte{
+						corev1.DockerConfigJsonKey: []byte("fake-token"),
+					},
+					Type: corev1.SecretTypeDockerConfigJson,
+				},
+			},
+			config: NewKlusterletManifestsConfig(
+				operatorv1.InstallModeDefault,
+				"test", // cluster name
+				[]byte("bootstrap kubeconfig"),
+			).WithKlusterletConfig(&klusterletconfigv1alpha1.KlusterletConfig{
+				Spec: klusterletconfigv1alpha1.KlusterletConfigSpec{
+					ResourceRequirements: &operatorv1.ResourceRequirement{
+						Type: operatorv1.ResourceQosClassDefault,
+					},
+				},
+			}),
+			validateFunc: func(t *testing.T, objects, crds []runtime.Object) {
+				testinghelpers.ValidateObjectCount(t, objects, 10)
+				testinghelpers.ValidateCRDs(t, crds, 1)
+				testinghelpers.ValidateKlusterlet(t, objects[7], operatorv1.InstallModeDefault,
+					"klusterlet", "test", constants.DefaultKlusterletNamespace)
+
+				klusterlet, _ := objects[7].(*operatorv1.Klusterlet)
+				if klusterlet.Spec.ResourceRequirement == nil {
+					t.Fatalf("expected klusterlet ResourceRequirement to be set, got nil")
+				}
+				if klusterlet.Spec.ResourceRequirement.Type != operatorv1.ResourceQosClassDefault {
+					t.Errorf("expected ResourceRequirement type %s, got %s",
+						operatorv1.ResourceQosClassDefault,
+						klusterlet.Spec.ResourceRequirement.Type)
+				}
+				if klusterlet.Spec.ResourceRequirement.ResourceRequirements != nil {
+					t.Errorf("expected ResourceRequirements to be nil for Default type, got %+v",
+						klusterlet.Spec.ResourceRequirement.ResourceRequirements)
+				}
+			},
+		},
+		{
+			name: "with resourceRequirements Type BestEffort from KlusterletConfig",
+			clientObjs: []runtimeclient.Object{
+				&corev1.Namespace{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "test",
+					},
+				},
+			},
+			defaultImagePullSecret: "test-image-pull-secret",
+			runtimeObjs: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "test-image-pull-secret",
+					},
+					Data: map[string][]byte{
+						corev1.DockerConfigJsonKey: []byte("fake-token"),
+					},
+					Type: corev1.SecretTypeDockerConfigJson,
+				},
+			},
+			config: NewKlusterletManifestsConfig(
+				operatorv1.InstallModeDefault,
+				"test", // cluster name
+				[]byte("bootstrap kubeconfig"),
+			).WithKlusterletConfig(&klusterletconfigv1alpha1.KlusterletConfig{
+				Spec: klusterletconfigv1alpha1.KlusterletConfigSpec{
+					ResourceRequirements: &operatorv1.ResourceRequirement{
+						Type: operatorv1.ResourceQosClassBestEffort,
+					},
+				},
+			}),
+			validateFunc: func(t *testing.T, objects, crds []runtime.Object) {
+				testinghelpers.ValidateObjectCount(t, objects, 10)
+				testinghelpers.ValidateCRDs(t, crds, 1)
+				testinghelpers.ValidateKlusterlet(t, objects[7], operatorv1.InstallModeDefault,
+					"klusterlet", "test", constants.DefaultKlusterletNamespace)
+
+				klusterlet, _ := objects[7].(*operatorv1.Klusterlet)
+				if klusterlet.Spec.ResourceRequirement == nil {
+					t.Fatalf("expected klusterlet ResourceRequirement to be set, got nil")
+				}
+				if klusterlet.Spec.ResourceRequirement.Type != operatorv1.ResourceQosClassBestEffort {
+					t.Errorf("expected ResourceRequirement type %s, got %s",
+						operatorv1.ResourceQosClassBestEffort,
+						klusterlet.Spec.ResourceRequirement.Type)
+				}
+				if klusterlet.Spec.ResourceRequirement.ResourceRequirements != nil {
+					t.Errorf("expected ResourceRequirements to be nil for BestEffort type, got %+v",
+						klusterlet.Spec.ResourceRequirement.ResourceRequirements)
+				}
+			},
+		},
+		{
 			name: "with GRPC registration driver and token add-on driver",
 			clientObjs: []runtimeclient.Object{
 				&corev1.Namespace{
