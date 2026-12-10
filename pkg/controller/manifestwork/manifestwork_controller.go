@@ -6,6 +6,7 @@ package manifestwork
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ghodss/yaml"
 	"github.com/openshift/library-go/pkg/operator/events"
@@ -104,7 +105,17 @@ func (r *ReconcileManifestWork) Reconcile(ctx context.Context, request reconcile
 
 	if _, autoImportDisabled := managedCluster.Annotations[apiconstants.DisableAutoImportAnnotation]; autoImportDisabled && len(manifestWorks) > 0 {
 		reqLogger.V(5).Info("Auto-import disabled, ensuring ReadOnly configs on existing ManifestWorks")
+		var requeueAfter time.Duration
 		for _, mw := range manifestWorks {
+			if handled, nextRequeue, err := r.reconcileMigrationWindow(ctx, managedCluster, mw); handled {
+				if err != nil {
+					return reconcile.Result{}, err
+				}
+				if nextRequeue > 0 && (requeueAfter == 0 || nextRequeue < requeueAfter) {
+					requeueAfter = nextRequeue
+				}
+				continue
+			}
 			desiredConfigs := buildManifestConfigs(managedCluster, mw.Spec.Workload.Manifests)
 			if helpers.ManifestConfigsEqual(mw.Spec.ManifestConfigs, desiredConfigs) {
 				continue
@@ -115,6 +126,9 @@ func (r *ReconcileManifestWork) Reconcile(ctx context.Context, request reconcile
 				ctx, updated, metav1.UpdateOptions{}); err != nil {
 				return reconcile.Result{}, err
 			}
+		}
+		if requeueAfter > 0 {
+			return reconcile.Result{RequeueAfter: requeueAfter}, nil
 		}
 		return reconcile.Result{}, nil
 	}
