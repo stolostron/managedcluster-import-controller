@@ -230,7 +230,9 @@ func evaluateMigrationWindow(cluster *clusterv1.ManagedCluster, work *workv1.Man
 		targetSecret := id.Group == "" && id.Resource == "secrets" && id.Namespace == "open-cluster-management-agent" && id.Name == request.BootstrapSecret
 		targetKlusterlet := id.Group == "operator.open-cluster-management.io" && id.Resource == "klusterlets" && id.Namespace == "" && id.Name == klusterletName
 		if targetSecret || targetKlusterlet {
-			desired[i].UpdateStrategy = nil
+			desired[i].UpdateStrategy = &workv1.UpdateStrategy{
+				Type: workv1.UpdateStrategyTypeUpdate,
+			}
 		}
 	}
 	return migrationWindowEvaluation{desired: desired, active: true, expiresAt: request.ExpiresAt.Time}

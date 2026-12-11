@@ -106,10 +106,14 @@ func (r *ReconcileManifestWork) Reconcile(ctx context.Context, request reconcile
 	if _, autoImportDisabled := managedCluster.Annotations[apiconstants.DisableAutoImportAnnotation]; autoImportDisabled && len(manifestWorks) > 0 {
 		reqLogger.V(5).Info("Auto-import disabled, ensuring ReadOnly configs on existing ManifestWorks")
 		var requeueAfter time.Duration
+		var updateErr error
 		for _, mw := range manifestWorks {
 			if handled, nextRequeue, err := r.reconcileMigrationWindow(ctx, managedCluster, mw); handled {
 				if err != nil {
-					return reconcile.Result{}, err
+					if updateErr == nil {
+						updateErr = err
+					}
+					continue
 				}
 				if nextRequeue > 0 && (requeueAfter == 0 || nextRequeue < requeueAfter) {
 					requeueAfter = nextRequeue
@@ -124,8 +128,14 @@ func (r *ReconcileManifestWork) Reconcile(ctx context.Context, request reconcile
 			updated.Spec.ManifestConfigs = desiredConfigs
 			if _, err := r.clientHolder.WorkClient.WorkV1().ManifestWorks(updated.Namespace).Update(
 				ctx, updated, metav1.UpdateOptions{}); err != nil {
-				return reconcile.Result{}, err
+				if updateErr == nil {
+					updateErr = err
+				}
+				continue
 			}
+		}
+		if updateErr != nil {
+			return reconcile.Result{}, updateErr
 		}
 		if requeueAfter > 0 {
 			return reconcile.Result{RequeueAfter: requeueAfter}, nil

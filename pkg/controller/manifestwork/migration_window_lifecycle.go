@@ -5,13 +5,16 @@ package manifestwork
 
 import (
 	"context"
+	"hash/fnv"
 	"sync"
 	"time"
 
+	apiconstants "github.com/stolostron/cluster-lifecycle-api/constants"
 	"github.com/stolostron/managedcluster-import-controller/pkg/helpers"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "open-cluster-management.io/api/cluster/v1"
 	workv1 "open-cluster-management.io/api/work/v1"
 )
@@ -60,6 +63,19 @@ func (t *rejectedWindowTracker) reset() {
 
 var rejectedMigrationWindows rejectedWindowTracker
 
+// migrationWindowLocks serializes migration-window read/transition per cluster
+// so concurrent reconciles (e.g. work-watch vs cluster-watch with
+// MAX_CONCURRENT_RECONCILES > 1) cannot interleave closure and a stale reopen.
+var migrationWindowLocks [64]sync.Mutex
+
+func lockMigrationWindow(clusterName string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(clusterName))
+	mu := &migrationWindowLocks[h.Sum32()%uint32(len(migrationWindowLocks))]
+	mu.Lock()
+	return mu.Unlock
+}
+
 // reconcileMigrationWindow uses fresh work state only while a Global Hub
 // migration window opt-in, request, or active marker is present. Once closed
 // and the cluster annotations are removed, later reconciles do not perform
@@ -77,6 +93,31 @@ func (r *ReconcileManifestWork) reconcileMigrationWindow(
 		rejectedMigrationWindows.delete(cluster.Name)
 		return false, 0, nil
 	}
+
+	unlock := lockMigrationWindow(cluster.Name)
+	defer unlock()
+
+	// Re-read the ManagedCluster inside the per-cluster critical section so a
+	// concurrent reconcile that paused before the lock cannot reopen a window
+	// using stale opt-in/request annotations after another reconcile closed it.
+	if r.clientHolder.RuntimeClient != nil {
+		freshCluster := &clusterv1.ManagedCluster{}
+		if err := r.clientHolder.RuntimeClient.Get(ctx, types.NamespacedName{Name: cluster.Name}, freshCluster); err != nil {
+			if apierrors.IsNotFound(err) {
+				rejectedMigrationWindows.delete(cluster.Name)
+				return true, 0, nil
+			}
+			return true, 0, err
+		}
+		if !freshCluster.DeletionTimestamp.IsZero() {
+			return true, 0, nil
+		}
+		if _, disabled := freshCluster.Annotations[apiconstants.DisableAutoImportAnnotation]; !disabled {
+			return false, 0, nil
+		}
+		cluster = freshCluster
+	}
+
 	work, err := r.clientHolder.WorkClient.WorkV1().ManifestWorks(cached.Namespace).Get(ctx, cached.Name, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -151,6 +192,26 @@ func (r *ReconcileManifestWork) reconcileMigrationWindow(
 		}
 		r.mcRecorder.Eventf(cluster, nil, corev1.EventTypeWarning, "MigrationWindowRejected",
 			"ReconcileMigrationWindow", "Migration update window rejected for work %s: %s", work.Name, eval.rejectReason)
+	}
+
+	// Recheck the deadline right before committing an opening write so a slow
+	// reconcile does not persist an active window after expiresAt has passed.
+	if active && !time.Now().Before(eval.expiresAt) {
+		active = false
+		eval.expired = true
+		eval.desired = locked
+		requeueAfter = 0
+		if request := work.Annotations[migrationWindowActive]; request != "" {
+			delete(updated.Annotations, migrationWindowActive)
+			updated.Annotations[migrationWindowClosed] = request
+			eventType = corev1.EventTypeWarning
+			reason = "MigrationWindowExpired"
+			message = "Migration update window expired and ReadOnly restored for work %s"
+		} else {
+			delete(updated.Annotations, migrationWindowActive)
+			reason = ""
+			eval.rejectReason = "migration window request expired"
+		}
 	}
 
 	if reason == "" && helpers.ManifestConfigsEqual(work.Spec.ManifestConfigs, eval.desired) {

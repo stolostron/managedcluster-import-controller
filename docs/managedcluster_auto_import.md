@@ -220,6 +220,6 @@ Introduced in ACM 2.14, adding this annotation (with an empty value) to a `Manag
 *   `allow-manifestwork-update` must have the exact value `"true"`.
 *   `migration-work-request` must contain a JSON object binding the request to the migration ID, the existing work UID, the SHA-256 digest of `spec.workload`, the target bootstrap Secret name, and an unexpired `expiresAt` timestamp within the `30m` maximum window duration.
 *   Only the target bootstrap Secret and `Klusterlet` resource become writable; the operator `Deployment`, `-klusterlet-crds` work, and all other manifests remain `ReadOnly`.
-*   Newly created works (including DR restores) are always `ReadOnly` and cannot be unlocked by a copied request whose `workUID` does not match.
+*   Newly created works (including DR restores) start `ReadOnly` and cannot be unlocked by a copied request whose `workUID` does not match; unlocking a newly created work requires a new valid request bound to its actual UID and workload digest.
 
 See [docs/migration-update-window.md](migration-update-window.md) for the full protocol specification.

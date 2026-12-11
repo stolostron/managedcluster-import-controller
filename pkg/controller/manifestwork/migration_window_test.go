@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/events"
 	operatorfake "open-cluster-management.io/api/client/operator/clientset/versioned/fake"
 	workfake "open-cluster-management.io/api/client/work/clientset/versioned/fake"
@@ -321,8 +322,12 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(klWork, crdWork)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(klWork.DeepCopy())
-		_ = informer.Informer().GetStore().Add(crdWork.DeepCopy())
+		if err := informer.Informer().GetStore().Add(klWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		if err := informer.Informer().GetStore().Add(crdWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
 				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
@@ -355,7 +360,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		}}
 		kube := kubefake.NewSimpleClientset(importSecret)
 		secrets := informers.NewSharedInformerFactory(kube, 0)
-		_ = secrets.Core().V1().Secrets().Informer().GetStore().Add(importSecret)
+		if err := secrets.Core().V1().Secrets().Informer().GetStore().Add(importSecret); err != nil {
+			t.Fatal(err)
+		}
 		works := workfake.NewSimpleClientset()
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
@@ -378,7 +385,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		if _, err := works.WorkV1().ManifestWorks("test").Update(ctx, created, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		_ = informer.Informer().GetStore().Add(created.DeepCopy())
+		if err := informer.Informer().GetStore().Add(created.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		// Second reconcile sees existing work with a different UID and must keep it ReadOnly and emit rejection.
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: cluster.Name}}); err != nil {
 			t.Fatal(err)
@@ -432,7 +441,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(work)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(work.DeepCopy())
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		recorder := events.NewFakeRecorder(10)
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
@@ -507,7 +518,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(work)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(work.DeepCopy())
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
 				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
@@ -602,7 +615,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(work)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(work.DeepCopy())
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
 				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
@@ -651,7 +666,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(work)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(work.DeepCopy())
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
 				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
@@ -706,8 +723,12 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(klWork, crdWork)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(klWork.DeepCopy())
-		_ = informer.Informer().GetStore().Add(crdWork.DeepCopy())
+		if err := informer.Informer().GetStore().Add(klWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		if err := informer.Informer().GetStore().Add(crdWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		recorder := events.NewFakeRecorder(10)
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
@@ -750,7 +771,9 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 		works := workfake.NewSimpleClientset(work)
 		factory := workinformers.NewSharedInformerFactory(works, 0)
 		informer := factory.Work().V1().ManifestWorks()
-		_ = informer.Informer().GetStore().Add(work.DeepCopy())
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 		recorder := events.NewFakeRecorder(10)
 		r := NewReconcileManifestWork(
 			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
@@ -775,6 +798,143 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 			}
 		default:
 			t.Error("expected MigrationWindowRejected event for malformed workload manifest")
+		}
+	})
+
+	t.Run("explicit Update overrides preserved wildcard ReadOnly rule", func(t *testing.T) {
+		rejectedMigrationWindows.reset()
+		cluster := &clusterv1.ManagedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: "test", Finalizers: []string{constants.ManifestWorkFinalizer},
+			Annotations: map[string]string{
+				"import.open-cluster-management.io/disable-auto-import":           "",
+				"global-hub.open-cluster-management.io/allow-manifestwork-update": "true",
+			},
+		}}
+		work := &workv1.ManifestWork{ObjectMeta: metav1.ObjectMeta{
+			Name: "test-klusterlet", Namespace: "test", UID: types.UID("work-wildcard"), Generation: 1,
+			Labels: map[string]string{constants.KlusterletWorksLabel: constants.LabelValueTrue},
+		}}
+		work.Spec.Workload.Manifests = makeMigrationWorkPayload(
+			`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"bootstrap-target","namespace":"open-cluster-management-agent"},"data":{"kubeconfig":"dGFyZ2V0"}}`,
+			`{"apiVersion":"operator.open-cluster-management.io/v1","kind":"Klusterlet","metadata":{"name":"klusterlet"},"spec":{"registrationConfiguration":{"featureGates":[{"feature":"MultipleHubs","mode":"Enable"}],"bootstrapKubeConfigs":{"type":"LocalSecrets","localSecretsConfig":{"kubeConfigSecrets":[{"name":"bootstrap-target"}]}}}}}`,
+		)
+		// Preserved wildcard ReadOnly rule covering all Secrets in open-cluster-management-agent.
+		work.Spec.ManifestConfigs = []workv1.ManifestConfigOption{
+			{
+				ResourceIdentifier: workv1.ResourceIdentifier{
+					Group:     "",
+					Resource:  "secrets",
+					Namespace: "open-cluster-management-agent",
+					Name:      "",
+				},
+				UpdateStrategy: &workv1.UpdateStrategy{Type: workv1.UpdateStrategyTypeReadOnly},
+			},
+		}
+		cluster.Annotations["global-hub.open-cluster-management.io/migration-work-request"] = makeMigrationRequestJSON(t, work, time.Now().Add(time.Minute))
+
+		kube := kubefake.NewSimpleClientset()
+		secrets := informers.NewSharedInformerFactory(kube, 0)
+		works := workfake.NewSimpleClientset(work)
+		factory := workinformers.NewSharedInformerFactory(works, 0)
+		informer := factory.Work().V1().ManifestWorks()
+		if err := informer.Informer().GetStore().Add(work.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		r := NewReconcileManifestWork(
+			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
+				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
+			&source.InformerHolder{ImportSecretLister: secrets.Core().V1().Secrets().Lister(), KlusterletWorkLister: informer.Lister()},
+			testscheme, eventstesting.NewTestingEventRecorder(t), helpers.NewManagedClusterEventRecorder(ctx, kube),
+		)
+		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: cluster.Name}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := works.WorkV1().ManifestWorks("test").Get(ctx, "test-klusterlet", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundExplicitUpdate := false
+		for _, cfg := range got.Spec.ManifestConfigs {
+			if cfg.ResourceIdentifier.Resource == "secrets" && cfg.ResourceIdentifier.Name == "bootstrap-target" {
+				if cfg.UpdateStrategy == nil || cfg.UpdateStrategy.Type != workv1.UpdateStrategyTypeUpdate {
+					t.Fatalf("expected explicit Update strategy on target secret, got %+v", cfg.UpdateStrategy)
+				}
+				foundExplicitUpdate = true
+			}
+		}
+		if !foundExplicitUpdate {
+			t.Fatal("target bootstrap secret config missing from ManifestConfigs")
+		}
+	})
+
+	t.Run("sibling CRD work update failure does not delay migration window closure", func(t *testing.T) {
+		rejectedMigrationWindows.reset()
+		cluster := &clusterv1.ManagedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: "test", Finalizers: []string{constants.ManifestWorkFinalizer},
+			Annotations: map[string]string{
+				"import.open-cluster-management.io/disable-auto-import":           "",
+				"global-hub.open-cluster-management.io/allow-manifestwork-update": "true",
+			},
+		}}
+		klWork := &workv1.ManifestWork{ObjectMeta: metav1.ObjectMeta{
+			Name: "test-klusterlet", Namespace: "test", UID: types.UID("work-kl-err"), Generation: 1,
+			Labels: map[string]string{constants.KlusterletWorksLabel: constants.LabelValueTrue},
+		}}
+		klWork.Spec.Workload.Manifests = makeMigrationWorkPayload(
+			`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"bootstrap-target","namespace":"open-cluster-management-agent"},"data":{"kubeconfig":"dGFyZ2V0"}}`,
+			`{"apiVersion":"operator.open-cluster-management.io/v1","kind":"Klusterlet","metadata":{"name":"klusterlet"},"spec":{"registrationConfiguration":{"featureGates":[{"feature":"MultipleHubs","mode":"Enable"}],"bootstrapKubeConfigs":{"type":"LocalSecrets","localSecretsConfig":{"kubeConfigSecrets":[{"name":"bootstrap-target"}]}}}}}`,
+		)
+		expiredReq := makeMigrationRequestJSON(t, klWork, time.Now().Add(-time.Minute))
+		klWork.Annotations = map[string]string{
+			"global-hub.open-cluster-management.io/migration-work-active": expiredReq,
+		}
+		cluster.Annotations["global-hub.open-cluster-management.io/migration-work-request"] = expiredReq
+
+		crdWork := &workv1.ManifestWork{ObjectMeta: metav1.ObjectMeta{
+			Name: "test-klusterlet-crds", Namespace: "test", UID: types.UID("work-crd-err"), Generation: 1,
+			Labels: map[string]string{constants.KlusterletWorksLabel: constants.LabelValueTrue},
+		}}
+		crdWork.Spec.Workload.Manifests = makeMigrationWorkPayload(
+			`{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"klusterlets.operator.open-cluster-management.io"}}`,
+		)
+
+		kube := kubefake.NewSimpleClientset()
+		secrets := informers.NewSharedInformerFactory(kube, 0)
+		works := workfake.NewSimpleClientset(klWork, crdWork)
+		works.PrependReactor("update", "manifestworks", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			upd, ok := action.(clienttesting.UpdateAction)
+			if ok && upd.GetObject().(*workv1.ManifestWork).Name == "test-klusterlet-crds" {
+				return true, nil, fmt.Errorf("injected CRD update failure")
+			}
+			return false, nil, nil
+		})
+		factory := workinformers.NewSharedInformerFactory(works, 0)
+		informer := factory.Work().V1().ManifestWorks()
+		if err := informer.Informer().GetStore().Add(crdWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		if err := informer.Informer().GetStore().Add(klWork.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		r := NewReconcileManifestWork(
+			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
+				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
+			&source.InformerHolder{ImportSecretLister: secrets.Core().V1().Secrets().Lister(), KlusterletWorkLister: informer.Lister()},
+			testscheme, eventstesting.NewTestingEventRecorder(t), helpers.NewManagedClusterEventRecorder(ctx, kube),
+		)
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: cluster.Name}})
+		if err == nil || !containsSubstr(err.Error(), "injected CRD update failure") {
+			t.Fatalf("expected injected CRD update error to be returned for retry, got %v", err)
+		}
+		got, err := works.WorkV1().ManifestWorks("test").Get(ctx, "test-klusterlet", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Annotations["global-hub.open-cluster-management.io/migration-work-active"] != "" {
+			t.Error("expired migration window was not closed when sibling CRD work update failed")
+		}
+		if got.Annotations["global-hub.open-cluster-management.io/migration-work-closed"] != expiredReq {
+			t.Error("expected migration-work-closed marker on expired klusterlet work despite sibling CRD failure")
 		}
 	})
 
