@@ -21,8 +21,12 @@ import (
 // cluster migration and must not be used by any other controller, DR workflow,
 // or external caller.
 const (
-	migrationWindowOptIn   = "global-hub.open-cluster-management.io/allow-manifestwork-update"
-	migrationWindowRequest = "global-hub.open-cluster-management.io/migration-work-request"
+	migrationWindowOptIn      = "global-hub.open-cluster-management.io/allow-manifestwork-update"
+	migrationWindowOptInTrue  = "true"
+	migrationWindowRequest    = "global-hub.open-cluster-management.io/migration-work-request"
+	klusterletAgentNamespace  = "open-cluster-management-agent"
+	manifestResourceSecrets   = "secrets"
+	manifestResourceKlusterlt = "klusterlets"
 
 	// Upper bound on any single migration update window so a malformed or far-future
 	// expiresAt cannot leave resources writable indefinitely or overflow time.Duration.
@@ -133,7 +137,7 @@ func evaluateMigrationWindow(cluster *clusterv1.ManagedCluster, work *workv1.Man
 		// Opt-in removed (normal closure) — not a rejection.
 		return migrationWindowEvaluation{desired: locked}
 	}
-	if optIn != "true" {
+	if optIn != migrationWindowOptInTrue {
 		return reject("allow-manifestwork-update must be exactly \"true\"")
 	}
 	if rawRequest == "" {
@@ -170,7 +174,7 @@ func evaluateMigrationWindow(cluster *clusterv1.ManagedCluster, work *workv1.Man
 		if err := json.Unmarshal(manifest.Raw, &obj.Object); err != nil {
 			return reject("failed to decode workload manifest")
 		}
-		if obj.GetAPIVersion() == "v1" && obj.GetKind() == "Secret" && obj.GetNamespace() == "open-cluster-management-agent" && obj.GetName() == request.BootstrapSecret {
+		if obj.GetAPIVersion() == "v1" && obj.GetKind() == "Secret" && obj.GetNamespace() == klusterletAgentNamespace && obj.GetName() == request.BootstrapSecret {
 			data, _, err := unstructured.NestedString(obj.Object, "data", "kubeconfig")
 			if err != nil || data == "" || secretFound {
 				return reject("invalid or duplicate bootstrap Secret manifest")
@@ -227,8 +231,8 @@ func evaluateMigrationWindow(cluster *clusterv1.ManagedCluster, work *workv1.Man
 	for i := range locked {
 		locked[i].DeepCopyInto(&desired[i])
 		id := desired[i].ResourceIdentifier
-		targetSecret := id.Group == "" && id.Resource == "secrets" && id.Namespace == "open-cluster-management-agent" && id.Name == request.BootstrapSecret
-		targetKlusterlet := id.Group == "operator.open-cluster-management.io" && id.Resource == "klusterlets" && id.Namespace == "" && id.Name == klusterletName
+		targetSecret := id.Group == "" && id.Resource == manifestResourceSecrets && id.Namespace == klusterletAgentNamespace && id.Name == request.BootstrapSecret
+		targetKlusterlet := id.Group == "operator.open-cluster-management.io" && id.Resource == manifestResourceKlusterlt && id.Namespace == "" && id.Name == klusterletName
 		if targetSecret || targetKlusterlet {
 			desired[i].UpdateStrategy = &workv1.UpdateStrategy{
 				Type: workv1.UpdateStrategyTypeUpdate,

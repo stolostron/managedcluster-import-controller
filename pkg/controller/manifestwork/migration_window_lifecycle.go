@@ -22,8 +22,9 @@ import (
 // Internal Global Hub-only work markers recording active and closed migration
 // update windows. Not for general or disaster-recovery use.
 const (
-	migrationWindowActive = "global-hub.open-cluster-management.io/migration-work-active"
-	migrationWindowClosed = "global-hub.open-cluster-management.io/migration-work-closed"
+	migrationWindowActive             = "global-hub.open-cluster-management.io/migration-work-active"
+	migrationWindowClosed             = "global-hub.open-cluster-management.io/migration-work-closed"
+	eventReasonMigrationWindowExpired = "MigrationWindowExpired"
 
 	maxRejectedWindowEntries = 1024
 )
@@ -168,7 +169,7 @@ func (r *ReconcileManifestWork) reconcileMigrationWindow(
 		updated.Annotations[migrationWindowClosed] = request
 		if eval.expired {
 			eventType = corev1.EventTypeWarning
-			reason = "MigrationWindowExpired"
+			reason = eventReasonMigrationWindowExpired
 			message = "Migration update window expired and ReadOnly restored for work %s"
 		} else {
 			reason = "MigrationWindowClosed"
@@ -179,7 +180,7 @@ func (r *ReconcileManifestWork) reconcileMigrationWindow(
 	// Emit MigrationWindowRejected at most once per distinct rejected request,
 	// and never for a request already recorded as closed.
 	emitRejected := func() {
-		if active || eval.rejectReason == "" || reason == "MigrationWindowExpired" {
+		if active || eval.rejectReason == "" || reason == eventReasonMigrationWindowExpired {
 			return
 		}
 		rawReq := cluster.Annotations[migrationWindowRequest]
@@ -205,7 +206,7 @@ func (r *ReconcileManifestWork) reconcileMigrationWindow(
 			delete(updated.Annotations, migrationWindowActive)
 			updated.Annotations[migrationWindowClosed] = request
 			eventType = corev1.EventTypeWarning
-			reason = "MigrationWindowExpired"
+			reason = eventReasonMigrationWindowExpired
 			message = "Migration update window expired and ReadOnly restored for work %s"
 		} else {
 			delete(updated.Annotations, migrationWindowActive)
