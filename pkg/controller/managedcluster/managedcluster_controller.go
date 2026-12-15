@@ -208,6 +208,7 @@ func ensureCreateViaAnnotation(modified *bool, cluster *clusterv1.ManagedCluster
 		constants.CreatedViaHive:       true,
 		constants.CreatedViaDiscovery:  true,
 		constants.CreatedViaHypershift: true,
+		constants.CreatedViaCAPOA:      true,
 	}
 
 	// If the annotation value is not in the valid set, set it to the default value (other)

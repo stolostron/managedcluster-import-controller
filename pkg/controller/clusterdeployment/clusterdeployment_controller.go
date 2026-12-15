@@ -9,6 +9,7 @@ import (
 
 	apiconstants "github.com/stolostron/cluster-lifecycle-api/constants"
 	"github.com/stolostron/managedcluster-import-controller/pkg/constants"
+	"github.com/stolostron/managedcluster-import-controller/pkg/controller/clusterdeployment/capoa"
 	"github.com/stolostron/managedcluster-import-controller/pkg/helpers"
 	"github.com/stolostron/managedcluster-import-controller/pkg/source"
 
@@ -77,8 +78,16 @@ func (r *ReconcileClusterDeployment) Reconcile(
 
 	clusterName := request.Name
 
-	clusterDeployment := &hivev1.ClusterDeployment{}
-	err := r.client.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: clusterName}, clusterDeployment)
+	managedCluster := &clusterv1.ManagedCluster{}
+	managedClusterErr := r.client.Get(ctx, types.NamespacedName{Name: clusterName}, managedCluster)
+	if managedClusterErr != nil && !errors.IsNotFound(managedClusterErr) {
+		return reconcile.Result{}, managedClusterErr
+	}
+	if errors.IsNotFound(managedClusterErr) {
+		managedCluster = nil
+	}
+
+	clusterDeployment, err := r.getClusterDeployment(ctx, clusterName, managedCluster)
 	if errors.IsNotFound(err) {
 		return reconcile.Result{}, nil
 	}
@@ -96,9 +105,7 @@ func (r *ReconcileClusterDeployment) Reconcile(
 		return reconcile.Result{}, r.removeImportFinalizer(ctx, clusterDeployment)
 	}
 
-	managedCluster := &clusterv1.ManagedCluster{}
-	err = r.client.Get(ctx, types.NamespacedName{Name: clusterName}, managedCluster)
-	if errors.IsNotFound(err) {
+	if errors.IsNotFound(managedClusterErr) {
 		// Don't pause if Hive is still provisioning the cluster
 		if !clusterDeployment.Spec.Installed {
 			return reconcile.Result{}, nil
@@ -115,9 +122,6 @@ func (r *ReconcileClusterDeployment) Reconcile(
 		// creating the ClusterSync, which blocks the Ready condition of the ClusterDeployment
 		// from being evaluated, stalling ClusterPools (Ready: 0) and ClusterClaims forever.
 		return reconcile.Result{}, nil
-	}
-	if err != nil {
-		return reconcile.Result{}, err
 	}
 
 	// A managed cluster is associated with this clusterdeployment. Record that fact so a
@@ -202,7 +206,7 @@ func (r *ReconcileClusterDeployment) Reconcile(
 	}
 
 	secretRefName := clusterDeployment.Spec.ClusterMetadata.AdminKubeconfigSecretRef.Name
-	hiveSecret, err := r.kubeClient.CoreV1().Secrets(clusterName).Get(ctx, secretRefName, metav1.GetOptions{})
+	hiveSecret, err := r.kubeClient.CoreV1().Secrets(clusterDeployment.Namespace).Get(ctx, secretRefName, metav1.GetOptions{})
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -225,6 +229,31 @@ func (r *ReconcileClusterDeployment) Reconcile(
 	return result, iErr
 }
 
+func (r *ReconcileClusterDeployment) getClusterDeployment(
+	ctx context.Context,
+	clusterName string,
+	managedCluster *clusterv1.ManagedCluster,
+) (*hivev1.ClusterDeployment, error) {
+	if capoa.IsBound(managedCluster) {
+		return capoa.GetBoundClusterDeployment(ctx, r.client, managedCluster, clusterName)
+	}
+
+	if managedCluster == nil {
+		observedClusterDeployment, err := capoa.FindObservedClusterDeployment(ctx, r.client, clusterName)
+		if err == nil || !errors.IsNotFound(err) {
+			return observedClusterDeployment, err
+		}
+	}
+
+	clusterDeployment := &hivev1.ClusterDeployment{}
+	err := r.client.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: clusterName}, clusterDeployment)
+	if err != nil {
+		return nil, err
+	}
+
+	return clusterDeployment, nil
+}
+
 func (r *ReconcileClusterDeployment) setCreatedViaAnnotation(
 	ctx context.Context, clusterDeployment *hivev1.ClusterDeployment, cluster *clusterv1.ManagedCluster) error {
 	patch := client.MergeFrom(cluster.DeepCopy())
@@ -236,10 +265,14 @@ func (r *ReconcileClusterDeployment) setCreatedViaAnnotation(
 	}
 
 	modified := ptr.To(false)
-	if clusterDeployment.Spec.Platform.AgentBareMetal != nil {
+	switch {
+	case capoa.IsClusterDeployment(clusterDeployment):
+		resourcemerge.MergeMap(modified,
+			&cluster.Annotations, map[string]string{constants.CreatedViaAnnotation: constants.CreatedViaCAPOA})
+	case clusterDeployment.Spec.Platform.AgentBareMetal != nil:
 		resourcemerge.MergeMap(modified,
 			&cluster.Annotations, map[string]string{constants.CreatedViaAnnotation: constants.CreatedViaAI})
-	} else {
+	default:
 		resourcemerge.MergeMap(modified,
 			&cluster.Annotations, map[string]string{constants.CreatedViaAnnotation: constants.CreatedViaHive})
 	}

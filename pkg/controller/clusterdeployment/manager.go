@@ -12,13 +12,13 @@ import (
 
 	apiconstants "github.com/stolostron/cluster-lifecycle-api/constants"
 	"github.com/stolostron/managedcluster-import-controller/pkg/constants"
+	"github.com/stolostron/managedcluster-import-controller/pkg/controller/clusterdeployment/capoa"
 	"github.com/stolostron/managedcluster-import-controller/pkg/helpers"
 	"github.com/stolostron/managedcluster-import-controller/pkg/source"
 
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/types"
 	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -32,6 +32,44 @@ import (
 )
 
 const ControllerName = "clusterdeployment-controller"
+
+func managedClusterUpdate(e event.UpdateEvent) bool {
+	// handle the case where the ManagedCluster enters deleting state (detach) —
+	// the ClusterDeployment must be paused to stop Hive reconciliation.
+	oldDeletionTimestamp := e.ObjectOld.GetDeletionTimestamp()
+	newDeletionTimestamp := e.ObjectNew.GetDeletionTimestamp()
+	if oldDeletionTimestamp == nil && newDeletionTimestamp != nil {
+		return true
+	}
+
+	oldAnnotations := e.ObjectOld.GetAnnotations()
+	newAnnotations := e.ObjectNew.GetAnnotations()
+
+	// handle the case where the ImmediateImport annotation is added with empty value
+	if helpers.IsImmediateImport(newAnnotations) {
+		return true
+	}
+
+	// handle the removal of the disable-auto-import annotation
+	_, oldAutoImportDisabled := oldAnnotations[apiconstants.DisableAutoImportAnnotation]
+	_, newAutoImportDisabled := newAnnotations[apiconstants.DisableAutoImportAnnotation]
+	if oldAutoImportDisabled && !newAutoImportDisabled {
+		return true
+	}
+
+	// handle CAPOA binding changes. Compare presence as well as value because
+	// an empty annotation is bound, while an absent annotation is not.
+	oldBinding, oldBound := oldAnnotations[capoa.ClusterDeploymentAnnotation]
+	newBinding, newBound := newAnnotations[capoa.ClusterDeploymentAnnotation]
+	if oldBound != newBound || oldBinding != newBinding {
+		return true
+	}
+
+	// handle create-via annotation change
+	oldCreateVia := oldAnnotations[constants.CreatedViaAnnotation]
+	newCreateVia := newAnnotations[constants.CreatedViaAnnotation]
+	return oldCreateVia != newCreateVia
+}
 
 // Add creates a new managedcluster controller and adds it to the Manager.
 // The Manager will set fields on the Controller and Start it when the Manager is Started.
@@ -49,14 +87,7 @@ func Add(ctx context.Context,
 		Watches( // watch the clusterdeployment
 			&hivev1.ClusterDeployment{},
 			handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
-				return []reconcile.Request{
-					{
-						NamespacedName: types.NamespacedName{
-							Namespace: o.GetNamespace(),
-							Name:      o.GetNamespace(),
-						},
-					},
-				}
+				return []reconcile.Request{capoa.ReconcileRequest(o)}
 			}),
 		).
 		Watches( // watch the managed cluster
@@ -71,35 +102,7 @@ func Add(ctx context.Context,
 					// handle the case where the ManagedCluster is created (re-import) — the
 					// ClusterDeployment must be unpaused if we previously paused it.
 					CreateFunc: func(e event.CreateEvent) bool { return true },
-					UpdateFunc: func(e event.UpdateEvent) bool {
-						// handle the case where the ManagedCluster enters deleting state (detach) —
-						// the ClusterDeployment must be paused to stop Hive reconciliation.
-						oldDeletionTimestamp := e.ObjectOld.GetDeletionTimestamp()
-						newDeletionTimestamp := e.ObjectNew.GetDeletionTimestamp()
-						if oldDeletionTimestamp == nil && newDeletionTimestamp != nil {
-							return true
-						}
-
-						oldAnnotations := e.ObjectOld.GetAnnotations()
-						newAnnotations := e.ObjectNew.GetAnnotations()
-
-						// handle the case where the ImmediateImport annotation is added with empty value
-						if helpers.IsImmediateImport(newAnnotations) {
-							return true
-						}
-
-						// handle the removal of the disable-auto-import annotation
-						_, oldAutoImportDisabled := oldAnnotations[apiconstants.DisableAutoImportAnnotation]
-						_, newAutoImportDisabled := newAnnotations[apiconstants.DisableAutoImportAnnotation]
-						if oldAutoImportDisabled && !newAutoImportDisabled {
-							return true
-						}
-
-						// handle create-via annotation change
-						oldCreateVia := oldAnnotations[constants.CreatedViaAnnotation]
-						newCreateVia := newAnnotations[constants.CreatedViaAnnotation]
-						return oldCreateVia != newCreateVia
-					},
+					UpdateFunc: managedClusterUpdate,
 				},
 			),
 		).
