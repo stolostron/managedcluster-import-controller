@@ -13,10 +13,12 @@ import (
 	"github.com/openshift/library-go/pkg/operator/events/eventstesting"
 	apiconstants "github.com/stolostron/cluster-lifecycle-api/constants"
 	"github.com/stolostron/managedcluster-import-controller/pkg/constants"
+	"github.com/stolostron/managedcluster-import-controller/pkg/controller/clusterdeployment/capoa"
 	"github.com/stolostron/managedcluster-import-controller/pkg/helpers"
 	testinghelpers "github.com/stolostron/managedcluster-import-controller/pkg/helpers/testing"
 	"github.com/stolostron/managedcluster-import-controller/pkg/source"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -40,6 +42,7 @@ var testscheme = scheme.Scheme
 func init() {
 	testscheme.AddKnownTypes(clusterv1.SchemeGroupVersion, &clusterv1.ManagedCluster{})
 	testscheme.AddKnownTypes(hivev1.SchemeGroupVersion, &hivev1.ClusterDeployment{})
+	testscheme.AddKnownTypes(hivev1.SchemeGroupVersion, &hivev1.ClusterDeploymentList{})
 }
 
 func TestReconcile(t *testing.T) {
@@ -67,6 +70,7 @@ func TestReconcile(t *testing.T) {
 		expectedClusterDeployPauseOwner bool // whether ClusterDeployment should have the pause owner annotation
 		expectedClusterDeployUnpause    bool // whether ClusterDeployment should not have the pause annotations after reconcile (unpaused or never paused)
 		expectedClusterDeployObserved   bool // whether ClusterDeployment should have the managed cluster observed marker
+		expectedCreatedVia              string
 	}{
 		{
 			name:    "no clusterdeployment",
@@ -589,6 +593,71 @@ func TestReconcile(t *testing.T) {
 			expectedErr:             true,
 			expectedConditionReason: constants.ConditionReasonManagedClusterImportFailed,
 		},
+		{
+			name: "import capoa cluster from its own clusterdeployment namespace",
+			objs: []client.Object{
+				managedClusterWithCAPOAReference("test", "tenant-namespace", "test"),
+				&hivev1.ClusterDeployment{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test",
+						Namespace: "tenant-namespace",
+						Labels: map[string]string{
+							capoa.CAPIClusterNameLabel: "test",
+						},
+						OwnerReferences: []metav1.OwnerReference{{
+							APIVersion: "controlplane.cluster.x-k8s.io/v1alpha3",
+							Kind:       "OpenshiftAssistedControlPlane",
+							Name:       "test",
+						}},
+					},
+					Spec: hivev1.ClusterDeploymentSpec{
+						ClusterName: "test",
+						Installed:   true,
+						ClusterMetadata: &hivev1.ClusterMetadata{
+							AdminKubeconfigSecretRef: corev1.LocalObjectReference{
+								Name: "test",
+							},
+						},
+					},
+				},
+			},
+			works: []runtime.Object{
+				&workv1.ManifestWork{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test-klusterlet-crds",
+						Namespace: "test",
+						Labels: map[string]string{
+							constants.KlusterletWorksLabel: "true",
+						},
+					},
+				},
+				&workv1.ManifestWork{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test-klusterlet",
+						Namespace: "test",
+						Labels: map[string]string{
+							constants.KlusterletWorksLabel: "true",
+						},
+					},
+				},
+			},
+			secrets: []runtime.Object{
+				testinghelpers.GetImportSecret("test"),
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test",
+						Namespace: "tenant-namespace",
+					},
+					Data: map[string][]byte{
+						"token":  []byte(config.BearerToken),
+						"server": []byte(config.Host),
+					},
+				},
+			},
+			expectedErr:             true,
+			expectedConditionReason: constants.ConditionReasonManagedClusterImportFailed,
+			expectedCreatedVia:      constants.CreatedViaCAPOA,
+		},
 	}
 
 	for _, c := range cases {
@@ -636,6 +705,17 @@ func TestReconcile(t *testing.T) {
 				err = r.client.Get(context.TODO(), types.NamespacedName{Name: "test"}, managedCluster)
 				if err != nil {
 					t.Errorf("name %v : get managed cluster error: %v", c.name, err)
+				}
+
+				if c.expectedCreatedVia != "" {
+					managedCluster := &clusterv1.ManagedCluster{}
+					err = r.client.Get(context.TODO(), types.NamespacedName{Name: "test"}, managedCluster)
+					if err != nil {
+						t.Errorf("name %v : get managed cluster error: %v", c.name, err)
+					} else if managedCluster.Annotations[constants.CreatedViaAnnotation] != c.expectedCreatedVia {
+						t.Errorf("name %v: expected created-via %q, got %q",
+							c.name, c.expectedCreatedVia, managedCluster.Annotations[constants.CreatedViaAnnotation])
+					}
 				}
 				condition := meta.FindStatusCondition(
 					managedCluster.Status.Conditions,
@@ -711,4 +791,146 @@ func TestReconcile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetClusterDeploymentForCAPOARequiresManagedClusterReference(t *testing.T) {
+	clusterDeployment := &hivev1.ClusterDeployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "control-plane",
+			Namespace: "attacker-namespace",
+			Labels: map[string]string{
+				capoa.CAPIClusterNameLabel: "test",
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "controlplane.cluster.x-k8s.io/v1alpha3",
+				Kind:       "OpenshiftAssistedControlPlane",
+			}},
+		},
+	}
+	r := &ReconcileClusterDeployment{
+		client: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(clusterDeployment).Build(),
+	}
+
+	_, err := r.getClusterDeployment(context.Background(), "test", testinghelpers.NewManagedClusterBuilder("test").Build())
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected not found without an authorized reference, got %v", err)
+	}
+}
+
+func TestReconcilePausesObservedCAPOAClusterDeploymentWhenManagedClusterMissing(t *testing.T) {
+	clusterDeployment := clusterDeploymentForLookupTest("tenant-namespace", "control-plane", "test", true, true)
+	clusterDeployment.Spec.Installed = true
+
+	reconciler := &ReconcileClusterDeployment{
+		client:   fake.NewClientBuilder().WithScheme(testscheme).WithObjects(clusterDeployment).Build(),
+		recorder: eventstesting.NewTestingEventRecorder(t),
+	}
+
+	_, err := reconciler.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Name: "test"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	found := &hivev1.ClusterDeployment{}
+	if err := reconciler.client.Get(context.Background(),
+		types.NamespacedName{Namespace: clusterDeployment.Namespace, Name: clusterDeployment.Name}, found); err != nil {
+		t.Fatalf("unexpected error getting cluster deployment: %v", err)
+	}
+	if value, ok := found.Annotations[constants.HiveSyncsetPauseAnnotation]; !ok {
+		t.Fatalf("expected ClusterDeployment to have %s, got: %v",
+			constants.HiveSyncsetPauseAnnotation, found.Annotations)
+	} else if paused, parseErr := strconv.ParseBool(value); parseErr != nil || !paused {
+		t.Fatalf("expected %s to be truthy, got %q: %v",
+			constants.HiveSyncsetPauseAnnotation, value, parseErr)
+	}
+}
+
+func TestReconcilePrioritizesObservedCAPOAOverLegacyDeploymentWhenManagedClusterMissing(t *testing.T) {
+	capoaClusterDeployment := clusterDeploymentForLookupTest("tenant-namespace", "control-plane", "test", true, true)
+	capoaClusterDeployment.Spec.Installed = true
+	legacyClusterDeployment := &hivev1.ClusterDeployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test",
+			Namespace: "test",
+		},
+		Spec: hivev1.ClusterDeploymentSpec{
+			Installed: true,
+		},
+	}
+
+	reconciler := &ReconcileClusterDeployment{
+		client: fake.NewClientBuilder().WithScheme(testscheme).
+			WithObjects(capoaClusterDeployment, legacyClusterDeployment).Build(),
+		recorder: eventstesting.NewTestingEventRecorder(t),
+	}
+
+	_, err := reconciler.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Name: "test"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	found := &hivev1.ClusterDeployment{}
+	if err := reconciler.client.Get(context.Background(),
+		types.NamespacedName{Namespace: capoaClusterDeployment.Namespace, Name: capoaClusterDeployment.Name}, found); err != nil {
+		t.Fatalf("unexpected error getting CAPOA cluster deployment: %v", err)
+	}
+	if value, ok := found.Annotations[constants.HiveSyncsetPauseAnnotation]; !ok {
+		t.Fatalf("expected CAPOA ClusterDeployment to have %s, got: %v",
+			constants.HiveSyncsetPauseAnnotation, found.Annotations)
+	} else if paused, parseErr := strconv.ParseBool(value); parseErr != nil || !paused {
+		t.Fatalf("expected CAPOA %s to be truthy, got %q: %v",
+			constants.HiveSyncsetPauseAnnotation, value, parseErr)
+	}
+
+	foundLegacy := &hivev1.ClusterDeployment{}
+	if err := reconciler.client.Get(context.Background(),
+		types.NamespacedName{Namespace: legacyClusterDeployment.Namespace, Name: legacyClusterDeployment.Name}, foundLegacy); err != nil {
+		t.Fatalf("unexpected error getting legacy cluster deployment: %v", err)
+	}
+	if _, ok := foundLegacy.Annotations[constants.HiveSyncsetPauseAnnotation]; ok {
+		t.Fatalf("expected legacy ClusterDeployment not to be paused, got: %v", foundLegacy.Annotations)
+	}
+}
+
+func clusterDeploymentForLookupTest(
+	namespace, name, clusterName string,
+	observed bool,
+	owned bool,
+) *hivev1.ClusterDeployment {
+	annotations := map[string]string{}
+	if observed {
+		annotations[constants.HiveManagedClusterObservedAnnotation] = constants.LabelValueTrue
+	}
+
+	ownerReferences := []metav1.OwnerReference{{
+		APIVersion: "controlplane.cluster.x-k8s.io/v1alpha3",
+		Kind:       "OpenshiftAssistedControlPlane",
+		Name:       name,
+	}}
+	if !owned {
+		ownerReferences = nil
+	}
+
+	return &hivev1.ClusterDeployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   namespace,
+			Annotations: annotations,
+			Labels: map[string]string{
+				capoa.CAPIClusterNameLabel: clusterName,
+			},
+			OwnerReferences: ownerReferences,
+		},
+		Spec: hivev1.ClusterDeploymentSpec{ClusterName: clusterName},
+	}
+}
+
+func managedClusterWithCAPOAReference(clusterName, namespace, name string) *clusterv1.ManagedCluster {
+	managedCluster := testinghelpers.NewManagedClusterBuilder(clusterName).Build()
+	managedCluster.Annotations[capoa.ClusterDeploymentAnnotation] = namespace + "/" + name
+	return managedCluster
 }
