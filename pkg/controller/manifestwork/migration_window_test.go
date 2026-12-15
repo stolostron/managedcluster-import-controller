@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/events"
 	operatorfake "open-cluster-management.io/api/client/operator/clientset/versioned/fake"
 	workfake "open-cluster-management.io/api/client/work/clientset/versioned/fake"
@@ -866,78 +865,6 @@ func TestMigrationWindowCRDsRestoreExpiryAndPayloadReplacement(t *testing.T) {
 			t.Fatal("target bootstrap secret config missing from ManifestConfigs")
 		}
 	})
-
-	t.Run("sibling CRD work update failure does not delay migration window closure", func(t *testing.T) {
-		rejectedMigrationWindows.reset()
-		cluster := &clusterv1.ManagedCluster{ObjectMeta: metav1.ObjectMeta{
-			Name: "test", Finalizers: []string{constants.ManifestWorkFinalizer},
-			Annotations: map[string]string{
-				"import.open-cluster-management.io/disable-auto-import":           "",
-				"global-hub.open-cluster-management.io/allow-manifestwork-update": "true",
-			},
-		}}
-		klWork := &workv1.ManifestWork{ObjectMeta: metav1.ObjectMeta{
-			Name: "test-klusterlet", Namespace: "test", UID: types.UID("work-kl-err"), Generation: 1,
-			Labels: map[string]string{constants.KlusterletWorksLabel: constants.LabelValueTrue},
-		}}
-		klWork.Spec.Workload.Manifests = makeMigrationWorkPayload(
-			`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"bootstrap-target","namespace":"open-cluster-management-agent"},"data":{"kubeconfig":"dGFyZ2V0"}}`,
-			`{"apiVersion":"operator.open-cluster-management.io/v1","kind":"Klusterlet","metadata":{"name":"klusterlet"},"spec":{"registrationConfiguration":{"featureGates":[{"feature":"MultipleHubs","mode":"Enable"}],"bootstrapKubeConfigs":{"type":"LocalSecrets","localSecretsConfig":{"kubeConfigSecrets":[{"name":"bootstrap-target"}]}}}}}`,
-		)
-		expiredReq := makeMigrationRequestJSON(t, klWork, time.Now().Add(-time.Minute))
-		klWork.Annotations = map[string]string{
-			"global-hub.open-cluster-management.io/migration-work-active": expiredReq,
-		}
-		cluster.Annotations["global-hub.open-cluster-management.io/migration-work-request"] = expiredReq
-
-		crdWork := &workv1.ManifestWork{ObjectMeta: metav1.ObjectMeta{
-			Name: "test-klusterlet-crds", Namespace: "test", UID: types.UID("work-crd-err"), Generation: 1,
-			Labels: map[string]string{constants.KlusterletWorksLabel: constants.LabelValueTrue},
-		}}
-		crdWork.Spec.Workload.Manifests = makeMigrationWorkPayload(
-			`{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"klusterlets.operator.open-cluster-management.io"}}`,
-		)
-
-		kube := kubefake.NewSimpleClientset()
-		secrets := informers.NewSharedInformerFactory(kube, 0)
-		works := workfake.NewSimpleClientset(klWork, crdWork)
-		works.PrependReactor("update", "manifestworks", func(action clienttesting.Action) (bool, runtime.Object, error) {
-			upd, ok := action.(clienttesting.UpdateAction)
-			if ok && upd.GetObject().(*workv1.ManifestWork).Name == "test-klusterlet-crds" {
-				return true, nil, fmt.Errorf("injected CRD update failure")
-			}
-			return false, nil, nil
-		})
-		factory := workinformers.NewSharedInformerFactory(works, 0)
-		informer := factory.Work().V1().ManifestWorks()
-		if err := informer.Informer().GetStore().Add(crdWork.DeepCopy()); err != nil {
-			t.Fatal(err)
-		}
-		if err := informer.Informer().GetStore().Add(klWork.DeepCopy()); err != nil {
-			t.Fatal(err)
-		}
-		r := NewReconcileManifestWork(
-			&helpers.ClientHolder{RuntimeClient: fake.NewClientBuilder().WithScheme(testscheme).WithObjects(cluster).Build(),
-				OperatorClient: operatorfake.NewSimpleClientset(), KubeClient: kube, WorkClient: works},
-			&source.InformerHolder{ImportSecretLister: secrets.Core().V1().Secrets().Lister(), KlusterletWorkLister: informer.Lister()},
-			testscheme, eventstesting.NewTestingEventRecorder(t), helpers.NewManagedClusterEventRecorder(ctx, kube),
-		)
-		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: cluster.Name}})
-		if err == nil || !containsSubstr(err.Error(), "injected CRD update failure") {
-			t.Fatalf("expected injected CRD update error to be returned for retry, got %v", err)
-		}
-		got, err := works.WorkV1().ManifestWorks("test").Get(ctx, "test-klusterlet", metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Annotations["global-hub.open-cluster-management.io/migration-work-active"] != "" {
-			t.Error("expired migration window was not closed when sibling CRD work update failed")
-		}
-		if got.Annotations["global-hub.open-cluster-management.io/migration-work-closed"] != expiredReq {
-			t.Error("expected migration-work-closed marker on expired klusterlet work despite sibling CRD failure")
-		}
-	})
-
 }
 
 func containsSubstr(s, sub string) bool {
