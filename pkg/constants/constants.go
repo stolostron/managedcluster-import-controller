@@ -76,6 +76,7 @@ const (
 	CreatedViaHive       = "hive"
 	CreatedViaDiscovery  = "discovery"
 	CreatedViaHypershift = "hypershift"
+	CreatedViaCAPOA      = "capoa-kubevirt"
 )
 
 const (
