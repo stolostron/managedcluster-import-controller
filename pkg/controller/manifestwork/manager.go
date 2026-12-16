@@ -57,6 +57,10 @@ func Add(ctx context.Context,
 							return false
 						}
 
+						if migrationWindowWorkChanged(e.ObjectOld, e.ObjectNew) {
+							return true
+						}
+
 						new, okNew := e.ObjectNew.(*workv1.ManifestWork)
 						old, okOld := e.ObjectOld.(*workv1.ManifestWork)
 						if okNew && okOld {
@@ -88,6 +92,10 @@ func Add(ctx context.Context,
 
 					if oldAutoImportDisabled != newAutoImportDisabled {
 						// Annotation added or removed - reconcile to update ManifestWork configs
+						return true
+					}
+
+					if migrationWindowClusterChanged(e.ObjectOld, e.ObjectNew) {
 						return true
 					}
 
