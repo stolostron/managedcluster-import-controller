@@ -167,6 +167,10 @@ const (
 	ConditionReasonManagedClusterImporting        = "ManagedClusterImporting"
 	ConditionReasonManagedClusterImportFailed     = "ManagedClusterImportFailed"
 	ConditionReasonManagedClusterImported         = "ManagedClusterImported"
+	// ConditionReasonManagedClusterAlreadyImported indicates the target cluster is already
+	// running a klusterlet bound to a different managed cluster name, so this import was
+	// refused to avoid stealing the existing registration's agent identity.
+	ConditionReasonManagedClusterAlreadyImported = "ManagedClusterAlreadyImported"
 
 	ConditionReasonManagedClusterDetaching      = "ManagedClusterDetaching"
 	ConditionReasonManagedClusterForceDetaching = "ManagedClusterForceDetaching"

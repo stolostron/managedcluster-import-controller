@@ -406,6 +406,10 @@ func UpdateManagedClusterImportCondition(client client.Client, managedCluster *c
 		recorder.Eventf(mc, nil, corev1.EventTypeWarning,
 			constants.EventReasonManagedClusterImportFailed, constants.EventReasonManagedClusterImportFailed,
 			"The %s failed to import as a managed cluster due to %s", mc.Name, cond.Message)
+	case constants.ConditionReasonManagedClusterAlreadyImported:
+		recorder.Eventf(mc, nil, corev1.EventTypeWarning,
+			constants.EventReasonManagedClusterImportFailed, constants.EventReasonManagedClusterImportFailed,
+			"The %s was not imported: %s", mc.Name, cond.Message)
 	case constants.ConditionReasonManagedClusterDetaching:
 		recorder.Eventf(mc, nil, corev1.EventTypeNormal,
 			constants.EventReasonManagedClusterDetaching, constants.EventReasonManagedClusterDetaching,
@@ -657,6 +661,18 @@ func applyKlusterlet(client operatorclient.Interface, recorder events.Recorder,
 	}
 	if err != nil {
 		return false, err
+	}
+
+	// Refuse to rebind an already-claimed klusterlet to a different managed cluster name.
+	// This is the last line of defense against the import flow (or any other controller
+	// code path) silently stealing an existing, functioning klusterlet's identity -- e.g.
+	// when the same physical cluster is imported a second time under a new name.
+	if existing.Spec.ClusterName != "" && required.Spec.ClusterName != "" &&
+		existing.Spec.ClusterName != required.Spec.ClusterName {
+		return false, fmt.Errorf(
+			"klusterlet %q is already bound to managed cluster %q, refusing to rebind it to %q; "+
+				"detach %q before importing this cluster under a new name",
+			required.Name, existing.Spec.ClusterName, required.Spec.ClusterName, existing.Spec.ClusterName)
 	}
 
 	if equality.Semantic.DeepEqual(existing.Spec, required.Spec) {
