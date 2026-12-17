@@ -406,6 +406,10 @@ func UpdateManagedClusterImportCondition(client client.Client, managedCluster *c
 		recorder.Eventf(mc, nil, corev1.EventTypeWarning,
 			constants.EventReasonManagedClusterImportFailed, constants.EventReasonManagedClusterImportFailed,
 			"The %s failed to import as a managed cluster due to %s", mc.Name, cond.Message)
+	case constants.ConditionReasonManagedClusterAlreadyImported:
+		recorder.Eventf(mc, nil, corev1.EventTypeWarning,
+			constants.EventReasonManagedClusterImportFailed, constants.EventReasonManagedClusterImportFailed,
+			"The %s was not imported: %s", mc.Name, cond.Message)
 	case constants.ConditionReasonManagedClusterDetaching:
 		recorder.Eventf(mc, nil, corev1.EventTypeNormal,
 			constants.EventReasonManagedClusterDetaching, constants.EventReasonManagedClusterDetaching,

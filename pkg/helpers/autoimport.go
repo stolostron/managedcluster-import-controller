@@ -18,6 +18,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clusterv1 "open-cluster-management.io/api/cluster/v1"
+	operatorv1 "open-cluster-management.io/api/operator/v1"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/openshift/library-go/pkg/operator/events"
@@ -113,6 +114,56 @@ func NewImportHelper(informerHolder *source.InformerHolder,
 	}
 }
 
+// klusterletFromImportSecret returns the Klusterlet object rendered into the import
+// secret's import.yaml, or nil if this install mode does not render one (e.g. NoOperator).
+func klusterletFromImportSecret(importSecret *corev1.Secret) *operatorv1.Klusterlet {
+	for _, yaml := range SplitYamls(importSecret.Data[constants.ImportSecretImportYamlKey]) {
+		if obj := MustCreateObject(yaml); obj != nil {
+			if klusterlet, ok := obj.(*operatorv1.Klusterlet); ok {
+				return klusterlet
+			}
+		}
+	}
+	return nil
+}
+
+// ensureTargetClusterNotAlreadyImported checks whether the specific klusterlet this
+// import will create or update on the target cluster is already bound to a different
+// managed cluster name. It only looks up that one klusterlet (by the name this import
+// resolves to), not every klusterlet on the cluster: a single physical cluster can
+// legitimately run several klusterlets at once -- e.g. a hosting cluster runs one
+// hosted-mode klusterlet per cluster it hosts, and a cluster registered to several hubs
+// runs one klusterlet per hub -- and those are unrelated to this import.
+//
+// It returns a non-empty conflict message if the klusterlet is already bound elsewhere.
+// A non-nil error return means the check itself could not be completed (e.g. an RBAC or
+// connectivity problem reaching the target cluster), which the caller should treat like
+// any other apply failure rather than as a confirmed conflict.
+func ensureTargetClusterNotAlreadyImported(clientHolder *ClientHolder, required *operatorv1.Klusterlet) (string, error) {
+	if required == nil {
+		// this install mode does not deploy a klusterlet, nothing to check
+		return "", nil
+	}
+
+	existing, err := clientHolder.OperatorClient.OperatorV1().Klusterlets().Get(
+		context.TODO(), required.Name, metav1.GetOptions{})
+	if err != nil {
+		if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			// the klusterlet does not exist on the target cluster yet
+			return "", nil
+		}
+		return "", err
+	}
+
+	if existing.Spec.ClusterName != "" && existing.Spec.ClusterName != required.Spec.ClusterName {
+		return fmt.Sprintf(
+			"klusterlet %q on the target cluster is already bound to managed cluster %q; refusing to "+
+				"rebind it to %q, detach %q first if this cluster should be renamed",
+			required.Name, existing.Spec.ClusterName, required.Spec.ClusterName, existing.Spec.ClusterName), nil
+	}
+	return "", nil
+}
+
 func applyResourcesFunc(backupRestore bool, client *ClientHolder,
 	restMapper meta.RESTMapper, recorder events.Recorder, importSecret *corev1.Secret) (bool, error) {
 	if backupRestore {
@@ -204,6 +255,52 @@ func (i *ImportHelper) Import(backupRestore bool, cluster *clusterv1.ManagedClus
 			), false, err
 	}
 
+	// Refuse to import if the klusterlet this import targets is already running on the
+	// target cluster and bound to a different managed cluster name. Without this check,
+	// importing the same physical cluster a second time under a new name silently rebinds
+	// the existing klusterlet (same cluster-scoped name, same bootstrap secret) and tears
+	// down its running agent.
+	//
+	// This only applies on the path that actually applies a klusterlet. The backup/restore
+	// path (applyResourcesFunc with backupRestore=true) only updates the bootstrap secret
+	// and never touches the klusterlet, so it can be driven by a credential that is not
+	// permitted to read klusterlets at all; running this check there would turn a missing
+	// Klusterlets RBAC grant into a spurious import failure.
+	if !backupRestore {
+		conflictMsg, err := ensureTargetClusterNotAlreadyImported(clientHolder, klusterletFromImportSecret(importSecret))
+		if err != nil {
+			// the check itself could not be completed (RBAC/connectivity/etc), not a
+			// confirmed conflict -- classify it the same way an apply failure would be
+			condition := NewManagedClusterImportSucceededCondition(
+				metav1.ConditionFalse,
+				constants.ConditionReasonManagedClusterImportFailed,
+				fmt.Sprintf("Failed to check for an existing klusterlet: %v", err),
+			)
+			if ContainAuthError(err) {
+				condition.Message = failureMessageOfInvalidAutoImportSecretPrivileges(
+					managedClusterKubeClientSecret, err)
+			}
+			if ContainInternalServerError(err) {
+				condition.Reason = constants.ConditionReasonManagedClusterImporting
+				condition.Message = fmt.Sprintf(
+					"Checking for an existing klusterlet, error: %v. Will Retry", err)
+			}
+			return reconcile.Result{}, condition, false, err
+		}
+		if conflictMsg != "" {
+			// this is a confirmed, terminal conflict, not a failed operation -- it will not
+			// resolve by retrying on the usual error-backoff schedule, only by someone
+			// detaching the existing registration. Record it on the condition and recheck
+			// on a fixed interval instead of returning an error.
+			return reconcile.Result{RequeueAfter: alreadyImportedRecheckPeriod},
+				NewManagedClusterImportSucceededCondition(
+					metav1.ConditionFalse,
+					constants.ConditionReasonManagedClusterAlreadyImported,
+					conflictMsg,
+				), false, nil
+		}
+	}
+
 	modified, err := applyResourcesFunc(backupRestore, clientHolder, restMapper, i.recorder, importSecret)
 	if err != nil {
 		condition := NewManagedClusterImportSucceededCondition(
@@ -268,6 +365,13 @@ func failureMessageOfInvalidAutoImportSecretPrivileges(managedClusterKubeClientS
 
 const (
 	conditionMessageImportingResourcesApplied = "Importing resources are applied, wait for resources be available"
+
+	// alreadyImportedRecheckPeriod is how long to wait before rechecking a confirmed
+	// ManagedClusterAlreadyImported conflict. The conflict cannot resolve itself -- it
+	// needs the existing registration to be detached first -- so there is no point
+	// retrying on the usual error-backoff schedule; we just periodically notice if the
+	// cluster has since been detached and import can proceed.
+	alreadyImportedRecheckPeriod = 5 * time.Minute
 )
 
 func ImportingResourcesApplied(condition *metav1.Condition) bool {
