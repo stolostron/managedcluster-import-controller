@@ -663,6 +663,18 @@ func applyKlusterlet(client operatorclient.Interface, recorder events.Recorder,
 		return false, err
 	}
 
+	// Refuse to rebind an already-claimed klusterlet to a different managed cluster name.
+	// This is the last line of defense against the import flow (or any other controller
+	// code path) silently stealing an existing, functioning klusterlet's identity -- e.g.
+	// when the same physical cluster is imported a second time under a new name.
+	if existing.Spec.ClusterName != "" && required.Spec.ClusterName != "" &&
+		existing.Spec.ClusterName != required.Spec.ClusterName {
+		return false, fmt.Errorf(
+			"klusterlet %q is already bound to managed cluster %q, refusing to rebind it to %q; "+
+				"detach %q before importing this cluster under a new name",
+			required.Name, existing.Spec.ClusterName, required.Spec.ClusterName, existing.Spec.ClusterName)
+	}
+
 	if equality.Semantic.DeepEqual(existing.Spec, required.Spec) {
 		return false, nil
 	}
