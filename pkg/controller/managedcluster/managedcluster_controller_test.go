@@ -62,7 +62,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "false",
 				constants.KlusterletDeployModeAnnotation:  "Hosted",
-				constants.HostingClusterNameAnnotation:     "hosting-cluster",
+				constants.HostingClusterNameAnnotation:    "hosting-cluster",
 			},
 			expectModified: false,
 		},
@@ -70,7 +70,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			name: "missing enable-hosted-mode-addons annotation",
 			annotations: map[string]string{
 				constants.KlusterletDeployModeAnnotation: "Hosted",
-				constants.HostingClusterNameAnnotation:    "hosting-cluster",
+				constants.HostingClusterNameAnnotation:   "hosting-cluster",
 			},
 			expectModified: false,
 		},
@@ -79,7 +79,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "true",
 				constants.KlusterletDeployModeAnnotation:  "Default",
-				constants.HostingClusterNameAnnotation:     "hosting-cluster",
+				constants.HostingClusterNameAnnotation:    "hosting-cluster",
 			},
 			expectModified: false,
 		},
@@ -87,7 +87,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			name: "missing klusterlet deploy mode annotation",
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "true",
-				constants.HostingClusterNameAnnotation:     "hosting-cluster",
+				constants.HostingClusterNameAnnotation:    "hosting-cluster",
 			},
 			expectModified: false,
 		},
@@ -104,7 +104,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "true",
 				constants.KlusterletDeployModeAnnotation:  "Hosted",
-				constants.HostingClusterNameAnnotation:     "",
+				constants.HostingClusterNameAnnotation:    "",
 			},
 			expectModified: false,
 		},
@@ -113,7 +113,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "true",
 				constants.KlusterletDeployModeAnnotation:  "Hosted",
-				constants.HostingClusterNameAnnotation:     "hosting-cluster",
+				constants.HostingClusterNameAnnotation:    "hosting-cluster",
 			},
 			expectModified:   true,
 			expectAnnotation: "hosting-cluster",
@@ -123,7 +123,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation: "true",
 				constants.KlusterletDeployModeAnnotation:  "SingletonHosted",
-				constants.HostingClusterNameAnnotation:     "my-hosting",
+				constants.HostingClusterNameAnnotation:    "my-hosting",
 			},
 			expectModified:   true,
 			expectAnnotation: "my-hosting",
@@ -133,7 +133,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation:     "true",
 				constants.KlusterletDeployModeAnnotation:      "Hosted",
-				constants.HostingClusterNameAnnotation:         "hosting-cluster",
+				constants.HostingClusterNameAnnotation:        "hosting-cluster",
 				addonv1alpha1.HostingClusterNameAnnotationKey: "hosting-cluster",
 			},
 			expectModified:   false,
@@ -144,7 +144,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation:     "true",
 				constants.KlusterletDeployModeAnnotation:      "Hosted",
-				constants.HostingClusterNameAnnotation:         "new-hosting",
+				constants.HostingClusterNameAnnotation:        "new-hosting",
 				addonv1alpha1.HostingClusterNameAnnotationKey: "old-hosting",
 			},
 			expectModified:   true,
@@ -155,7 +155,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation:     "false",
 				constants.KlusterletDeployModeAnnotation:      "Hosted",
-				constants.HostingClusterNameAnnotation:         "hosting-cluster",
+				constants.HostingClusterNameAnnotation:        "hosting-cluster",
 				addonv1alpha1.HostingClusterNameAnnotationKey: "hosting-cluster",
 			},
 			expectModified: true,
@@ -165,7 +165,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			annotations: map[string]string{
 				constants.AddonEnableHostedModeAnnotation:     "true",
 				constants.KlusterletDeployModeAnnotation:      "Default",
-				constants.HostingClusterNameAnnotation:         "hosting-cluster",
+				constants.HostingClusterNameAnnotation:        "hosting-cluster",
 				addonv1alpha1.HostingClusterNameAnnotationKey: "hosting-cluster",
 			},
 			expectModified: true,
@@ -174,7 +174,7 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 			name: "remove annotation when enable-hosted-mode-addons is missing",
 			annotations: map[string]string{
 				constants.KlusterletDeployModeAnnotation:      "Hosted",
-				constants.HostingClusterNameAnnotation:         "hosting-cluster",
+				constants.HostingClusterNameAnnotation:        "hosting-cluster",
 				addonv1alpha1.HostingClusterNameAnnotationKey: "hosting-cluster",
 			},
 			expectModified: true,
@@ -210,6 +210,27 @@ func TestEnsureAddonHostingAnnotation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEnsureCreateViaAnnotationAllowsCAPOA(t *testing.T) {
+	managedCluster := &clusterv1.ManagedCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test",
+			Annotations: map[string]string{
+				constants.CreatedViaAnnotation: constants.CreatedViaCAPOA,
+			},
+		},
+	}
+
+	modified := false
+	ensureCreateViaAnnotation(&modified, managedCluster)
+	if modified {
+		t.Error("expected the capoa-kubevirt created-via annotation to be preserved")
+	}
+	if managedCluster.Annotations[constants.CreatedViaAnnotation] != constants.CreatedViaCAPOA {
+		t.Fatalf("expected created-via %q, got %q",
+			constants.CreatedViaCAPOA, managedCluster.Annotations[constants.CreatedViaAnnotation])
 	}
 }
 
