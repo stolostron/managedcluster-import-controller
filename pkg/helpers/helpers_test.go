@@ -614,6 +614,7 @@ func TestApplyResources(t *testing.T) {
 		requiredObjs   []runtime.Object
 		owner          *clusterv1.ManagedCluster
 		modified       bool
+		expectErr      bool
 	}{
 		{
 			name:           "create resources",
@@ -880,6 +881,36 @@ func TestApplyResources(t *testing.T) {
 			modified: true,
 		},
 		{
+			name: "refuse to rebind klusterlet to a different cluster name",
+			klusterletObjs: []runtime.Object{
+				&operatorv1.Klusterlet{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "klusterlet",
+					},
+					Spec: operatorv1.KlusterletSpec{
+						ClusterName: "pc",
+					},
+				},
+			},
+			requiredObjs: []runtime.Object{
+				&operatorv1.Klusterlet{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "klusterlet",
+					},
+					Spec: operatorv1.KlusterletSpec{
+						ClusterName: "pc-dup",
+					},
+				},
+			},
+			owner: &clusterv1.ManagedCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "pc-dup",
+				},
+			},
+			modified:  false,
+			expectErr: true,
+		},
+		{
 			name: "not modified resources",
 			kubeObjs: []runtime.Object{
 				&corev1.ServiceAccount{
@@ -1053,7 +1084,11 @@ func TestApplyResources(t *testing.T) {
 			}
 			modified, err := ApplyResources(clientHolder, eventstesting.NewTestingEventRecorder(t),
 				testscheme, c.owner, c.requiredObjs...)
-			if err != nil {
+			if c.expectErr {
+				if err == nil {
+					t.Errorf("name %s: expected an error but got nil", c.name)
+				}
+			} else if err != nil {
 				t.Errorf("name %s: unexpect err %v", c.name, err)
 			}
 			if modified != c.modified {
