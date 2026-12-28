@@ -92,9 +92,8 @@ github.com/getkin/kin-openapi/openapi3
 # github.com/ghodss/yaml v1.0.1-0.20190212211648-25d852aebe32
 ## explicit
 github.com/ghodss/yaml
-# github.com/go-chi/chi v1.5.5
-## explicit; go 1.16
-github.com/go-chi/chi
+# github.com/go-chi/chi v2.0.0+incompatible
+## explicit
 github.com/go-chi/chi/middleware
 # github.com/go-logr/logr v1.4.4
 ## explicit; go 1.18
@@ -521,6 +520,9 @@ github.com/pkg/errors
 # github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 ## explicit
 github.com/pmezard/go-difflib/difflib
+# github.com/pressly/chi v1.0.0
+## explicit
+github.com/pressly/chi
 # github.com/prometheus/client_golang v1.23.2
 ## explicit; go 1.23.0
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil
@@ -647,6 +649,7 @@ golang.org/x/crypto/scrypt
 golang.org/x/mod/semver
 # golang.org/x/net v0.64.0
 ## explicit; go 1.26.0
+golang.org/x/net/context
 golang.org/x/net/html
 golang.org/x/net/html/atom
 golang.org/x/net/html/charset
